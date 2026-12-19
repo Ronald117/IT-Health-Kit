@@ -1,0 +1,4 @@
+# Real inventories contain usernames, IPs, and serial numbers. Keep them out of git.
+device-inventory.csv
+*.inventory.csv
+.DS_Store
