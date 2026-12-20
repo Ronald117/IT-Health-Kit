@@ -49,7 +49,7 @@ Each flag comes with a plain-English explanation and a recommended fix. See [doc
 ### 1. Try the demo (30 seconds)
 
 ```bash
-git clone https://github.com/Ronald117/Device-Inventory.git it-health-kit
+git clone https://github.com/Ronald117/IT-Health-Kit.git it-health-kit
 cd it-health-kit
 python3 server/server.py --data examples/sample-data --demo --open
 ```
