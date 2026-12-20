@@ -1,151 +1,177 @@
-# Device Inventory
+# IT Health Kit
 
-One-command hardware and security inventory for **Windows and Mac** devices. Run it on each machine and it adds a row to a shared CSV: model, serial number, OS, CPU, RAM, storage, disk health, encryption, battery health, network details, and **lifecycle flags**. The flags point out machines that need attention, such as an unencrypted drive, a full disk, a worn battery, or an unsupported OS.
+**A free, agentless IT health monitor for small offices.** Run a collector on each Windows, Mac, or Linux computer, point them all at one shared folder, and get a dashboard that shows which machines need attention, plus a monthly report a business owner can actually read.
 
-No agents, no installs, no subscriptions. It uses only built-in OS tools.
+No agents to install. No cloud account. No subscription. Built for 5–50 person offices, churches, nonprofits, and solo IT admins who need visibility but can't justify an RMM platform.
 
-Built for small IT teams and solo admins who need a real asset list without buying an RMM or MDM platform.
+![Dashboard overview](docs/screenshots/overview.png)
 
 ---
 
-## Why
+## What it checks
 
-Most small offices track hardware in a spreadsheet someone typed by hand, if they track it at all. Typed lists go stale, serial numbers get mistyped, and nobody notices the laptop with a dying battery and no disk encryption until it becomes a problem.
+Every check can be turned on or off, centrally or per run.
 
-This tool reads the details straight from each machine, writes them in a consistent format, and flags the issues for you. Both scripts write the **same columns**, so a mixed Windows and Mac office ends up with one inventory file.
-
-## What it collects
-
-| Category | Fields |
-|---|---|
-| Identity | Hostname, manufacturer, model, model ID, serial number |
-| OS | Name, version, build |
-| Hardware | CPU, cores, RAM |
-| Storage | System disk size, free space (GB and %), SSD/HDD, disk health (SMART) |
-| Security | BitLocker (Windows) or FileVault (Mac) status |
-| Battery | Health % (and cycle count on Mac), or N/A for desktops |
-| Uptime | Last boot, days since restart |
-| Network | Current user, IP address, MAC address |
-| Lifecycle | Firmware date and age (Windows), flags |
-
-## Lifecycle flags
-
-| Flag | Meaning | Default threshold |
+| Check | What it looks at | Flags it can raise |
 |---|---|---|
-| `LOW_RAM` | Below the RAM baseline | < 8 GB |
-| `LOW_DISK` | System disk nearly full | < 15% free |
-| `DISK_HEALTH` | Drive reports a problem (SMART / health status) | Any non-healthy status |
-| `NOT_ENCRYPTED` | BitLocker or FileVault is off | — |
-| `BATTERY_WORN` | Battery has lost meaningful capacity | < 80% of design capacity |
-| `OLD_HARDWARE` | Firmware date is old enough to plan a replacement (Windows) | 4+ years |
-| `OS_UNSUPPORTED` | Windows 10 (support ended Oct 14, 2025), or macOS below your minimum | macOS < 15 |
-| `LONG_UPTIME` | Hasn't restarted, so updates are likely pending | 30+ days |
+| **Hardware** (always on) | Make, model, serial, OS and build, CPU, RAM, firmware age | `LOW_RAM`, `OLD_HARDWARE`, `OS_UNSUPPORTED` |
+| **Storage** | Disk size, free space, SSD/HDD, drive health | `LOW_DISK`, `DISK_HEALTH` |
+| **Encryption** | BitLocker / FileVault / LUKS | `NOT_ENCRYPTED` |
+| **Firewall** | Windows Firewall (all profiles) / macOS firewall / ufw, firewalld, nftables | `FIREWALL_OFF` |
+| **Antivirus** | Windows Security Center or Defender / XProtect + Gatekeeper / ClamAV and common EDR | `AV_OFF`, `AV_OUTDATED` |
+| **OS updates** | Pending updates and days since the last install | `UPDATES_PENDING`, `UPDATES_STALE` |
+| **Admin accounts** | Who has admin rights on each machine | `TOO_MANY_ADMINS` |
+| **Screen lock** | Locks after inactivity, how fast, and whether auto-login is on | `NO_SCREEN_LOCK`, `SCREEN_LOCK_SLOW`, `AUTO_LOGIN` |
+| **Top apps** | The most-used applications on each computer | — |
+| **Battery / Uptime / Network** | Battery health, days since restart, IP and MAC | `BATTERY_WORN`, `LONG_UPTIME` |
 
-Every threshold can be changed with a parameter (see below).
+Each flag comes with a plain-English explanation and a recommended fix. See [docs/schema.md](docs/schema.md) for the full list and data format.
+
+## How it works
+
+```
+ Windows PC ──┐
+ Mac        ──┼──► shared folder ──► dashboard server ──► browser
+ Linux box  ──┘   (one JSON file      (Python, standard     • Overview
+                   per computer)       library only)         • Devices
+                        ▲                                    • Settings
+                        └──── checks.conf ◄──── saved here   • Monthly report
+```
+
+1. **Collectors** run natively on each OS using only built-in tools (PowerShell on Windows, bash on Mac and Linux). Each writes `<hostname>.json` to the shared folder. Because every machine writes only its own file, 50 computers can report at once without collisions.
+2. **The server** runs on one computer, reads the folder, and serves the dashboard. Nothing leaves your network.
+3. **Settings** you change in the dashboard are saved as `checks.conf` in the shared folder. Every collector reads it on its next run, so you can turn a check off for the whole office from one place.
 
 ---
 
 ## Quick start
 
-### Windows (PowerShell)
-
-1. Download `windows/Get-DeviceInventory.ps1`.
-2. Open PowerShell in that folder and run:
-
-```powershell
-Unblock-File .\Get-DeviceInventory.ps1
-powershell -ExecutionPolicy Bypass -File .\Get-DeviceInventory.ps1
-```
-
-Run PowerShell **as Administrator** to include BitLocker status. Without admin rights, everything else still works and encryption shows `Unknown (run as admin)`.
-
-Works on Windows PowerShell 5.1 (built into Windows 10/11) and PowerShell 7+.
-
-### Mac (Terminal)
-
-1. Download `mac/device-inventory.sh`.
-2. In Terminal, from that folder:
+### 1. Try the demo (30 seconds)
 
 ```bash
-chmod +x device-inventory.sh
-./device-inventory.sh
+git clone https://github.com/Ronald117/Device-Inventory.git it-health-kit
+cd it-health-kit
+python3 server/server.py --data examples/sample-data --demo --open
 ```
 
-No `sudo` needed. Works on Intel and Apple Silicon Macs.
+That opens the dashboard with six sample computers (two Windows, two Mac, one Linux, and one that's stopped checking in).
 
-### Output
+### 2. Collect from real computers
 
-Each run prints a summary and appends a row to `device-inventory.csv`:
+Pick a shared folder every computer can write to: a network share, a synced folder (OneDrive, Dropbox, Google Drive), or a USB stick for walk-around audits.
 
-```
-Device inventory: FRONTDESK-01
-  LENOVO ThinkPad X1 Carbon Gen 9  |  S/N PF2ABCDE
-  Microsoft Windows 10 Pro 22H2 (build 19045)
-  11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz  |  8 GB RAM
-  Disk: 256 GB SSD, 8% free, health Healthy
-  BitLocker On  |  Battery: 72%  |  Up 45 days
-  Flags: LOW_DISK;BATTERY_WORN;OLD_HARDWARE;OS_UNSUPPORTED;LONG_UPTIME
-  Saved to: C:\Users\jdoe\device-inventory.csv
+**Windows** (PowerShell; run as Administrator for full BitLocker detail):
+```powershell
+Unblock-File .\collectors\windows\Invoke-HealthCheck.ps1
+powershell -ExecutionPolicy Bypass -File .\collectors\windows\Invoke-HealthCheck.ps1 -OutputDir \\fileserver\IT\health-data
 ```
 
-See [`examples/sample-inventory.csv`](examples/sample-inventory.csv) for a mixed Windows and Mac file. It opens directly in Excel, Google Sheets, or Numbers.
+**Mac** (Terminal; no sudo needed):
+```bash
+./collectors/mac/health-check.sh -o /Volumes/IT/health-data
+```
+
+**Linux** (run as the desktop user, not root, for accurate screen-lock and app results):
+```bash
+./collectors/linux/health-check.sh -o /mnt/it-share/health-data
+```
+
+### 3. Open the dashboard
+
+```bash
+python3 server/server.py --data /path/to/health-data --open
+```
+
+Requires Python 3.8+ on the one computer that hosts the dashboard. Nothing to `pip install`.
 
 ---
 
-## Options
+## Turning checks on and off
 
-### Windows
+Three ways, from most central to most specific:
 
-| Parameter | Default | Description |
-|---|---|---|
-| `-OutputPath` | `.\device-inventory.csv` | CSV to append to (local path or network share) |
-| `-LowRamGB` | `8` | RAM threshold for `LOW_RAM` |
-| `-LowDiskPercent` | `15` | Free-space threshold for `LOW_DISK` |
-| `-RefreshYears` | `4` | Firmware age for `OLD_HARDWARE` |
-| `-MaxUptimeDays` | `30` | Days without a restart for `LONG_UPTIME` |
+- **Dashboard → Settings.** Flip toggles and adjust thresholds. Saves `checks.conf` into the shared folder for every computer.
+- **Edit `checks.conf`** directly. See [collectors/checks.conf](collectors/checks.conf) for every option, with comments.
+- **Per run:** `-Only firewall,updates` / `-Skip apps` on Windows, `--only` / `--skip` on Mac and Linux.
 
-```powershell
-.\Get-DeviceInventory.ps1 -OutputPath \\fileserver\IT\device-inventory.csv -RefreshYears 5
-```
-
-### Mac
-
-| Option | Default | Description |
-|---|---|---|
-| `-o`, `--output` | `./device-inventory.csv` | CSV to append to |
-| `--low-ram` | `8` | RAM threshold for `LOW_RAM` |
-| `--low-disk-pct` | `15` | Free-space threshold for `LOW_DISK` |
-| `--min-macos` | `15` | Oldest macOS major version you still support |
-| `--max-uptime-days` | `30` | Days without a restart for `LONG_UPTIME` |
-
+Example: a quick security-only sweep that skips the slow update check:
 ```bash
-./device-inventory.sh -o /Volumes/IT/device-inventory.csv --min-macos 26
+./collectors/mac/health-check.sh --only encryption,firewall,antivirus,screenlock
 ```
 
-Update `--min-macos` as Apple drops support for older versions.
+## Running it on a schedule
+
+**Windows (Task Scheduler):**
+```powershell
+schtasks /Create /TN "IT Health Check" /SC DAILY /ST 12:00 /RU SYSTEM /TR "powershell -ExecutionPolicy Bypass -File C:\IT\Invoke-HealthCheck.ps1 -OutputDir \\fileserver\IT\health-data -Quiet"
+```
+Running as SYSTEM gives full BitLocker and update data. The top-apps check reads the signed-in user's history, so schedule it as that user if you want app usage.
+
+**Mac and Linux (cron):** run `crontab -e` as the desktop user and add:
+```
+0 12 * * * /opt/it-health-kit/collectors/linux/health-check.sh -o /mnt/it-share/health-data -q
+```
+On managed Macs, deploying through your MDM or a launchd agent is more reliable than cron.
 
 ---
 
-## Inventorying a whole office
+## Dashboard tour
 
-Point every machine at the same CSV and run the script on each one:
+| | |
+|---|---|
+| **Devices**: search by hostname, user, model, serial, or app; filter by platform, priority, or issue. ![Devices](docs/screenshots/devices.png) | **Device detail**: every issue with why it matters and how to fix it, plus hardware, security, admins, and top apps. ![Device detail](docs/screenshots/device-detail.png) |
+| **Settings**: central on/off switches and thresholds. ![Settings](docs/screenshots/settings.png) | **Monthly report**: a printable, plain-English summary for owners and managers. Save as PDF from the browser. ![Report](docs/screenshots/report.png) |
 
-- **By hand:** put the script on a USB drive or shared folder and run it on each machine during a walkthrough.
-- **Network share:** use `-OutputPath \\server\share\device-inventory.csv` (Windows) or a mounted share path (Mac).
-- **Automated:** deploy through your RMM, a Group Policy startup script, Intune, or a Mac MDM. Run it monthly to keep the list current.
+The **Export CSV** button gives you a spreadsheet of every device for budgeting or audits.
 
-If many machines will write at the same moment (for example, a startup script across 100 PCs), have each machine write its own file (such as `\\server\share\%COMPUTERNAME%.csv`) and combine them afterward. That avoids file-locking collisions.
+## Scoring
 
-## Notes and limitations
+Each computer starts at 100 and loses 20 points per high-priority issue, 8 per medium, and 3 per low. Devices that haven't checked in for 30 days are marked **Stale** (change with `--stale-days`).
 
-- **Firmware age is a rough measure of hardware age.** On Windows it comes from the BIOS/UEFI release date. A firmware update makes a machine look newer than it is. For exact ages, use purchase records.
-- **Macs have no `OLD_HARDWARE` flag.** macOS doesn't expose a manufacture or firmware date. Track Mac age from purchase records or Apple's coverage lookup.
-- **Disk health** comes from Windows Storage health status or macOS SMART status. It catches drives that report problems, not every failure.
-- **Battery health on Windows** reads WMI battery data. Some laptops restrict it, and the field shows `Unknown`.
+## Security and privacy
 
-## Privacy
+- **The data is sensitive.** It includes usernames, serial numbers, IPs, admin account names, and app usage. Keep the shared folder readable only by IT staff.
+- **The server listens on `127.0.0.1` by default** (this computer only). Use `--host 0.0.0.0` to let others on your network view it. Settings can only be changed from the host computer unless you add `--allow-remote-settings`.
+- **Settings changes require a custom request header,** so other websites can't change your settings through your browser.
+- **App usage is opt-out.** If tracking which apps people use isn't appropriate for your organization, set `apps=0`.
+- Collectors make no network connections of their own (except the OS's own update check) and send nothing anywhere.
 
-The inventory includes usernames, IP addresses, MAC addresses, and serial numbers. Store the CSV where only IT staff can reach it, and follow your organization's data policies. The included `.gitignore` keeps `device-inventory.csv` out of version control so a real inventory isn't committed by accident.
+## How each OS is checked
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Encryption | `Get-BitLockerVolume` (Explorer property fallback without admin) | `fdesetup status` | `lsblk` crypt layer under `/` |
+| Firewall | `Get-NetFirewallProfile` | `socketfilterfw --getglobalstate` | firewalld, ufw, nftables |
+| Antivirus | `root/SecurityCenter2`, `Get-MpComputerStatus` | XProtect version and age, Gatekeeper, known EDR apps | ClamAV, Falcon, SentinelOne, Defender for Endpoint |
+| Updates | Windows Update API, `Get-HotFix` | `softwareupdate -l`, install history | apt, dnf, pacman, zypper |
+| Admins | `Get-LocalGroupMember` (ADSI fallback) | `dscl` admin group | sudo / wheel / admin groups |
+| Screen lock | Inactivity policy, secure screen saver, sleep + sign-in on wake | `sysadminctl -screenLock`, display sleep, screen saver | GNOME `gsettings`, KDE `kscreenlockerrc` |
+| Auto-login | Winlogon `AutoAdminLogon` | `loginwindow autoLoginUser` | GDM, LightDM, SDDM configs |
+| Top apps | UserAssist launch counts | Spotlight `kMDItemUseCount` | GNOME usage scores, or the user's programs by CPU time |
+
+## Known limitations
+
+- **Windows 10** is flagged `OS_UNSUPPORTED` because mainstream support ended October 14, 2025. Machines enrolled in Extended Security Updates will still show the flag.
+- **Mac hardware age** isn't flagged: macOS doesn't expose a manufacture or firmware date.
+- **Linux disk health** needs `smartctl` and root. Linux antivirus is reported but never flagged, since it's optional there.
+- **Top apps** shows usage for the signed-in user only, and depends on the OS keeping launch history (Windows can turn this off in privacy settings).
+
+## Testing
+
+The `tests/` folder runs the Windows and Mac collectors on any machine by faking their system commands, including a "problems" scenario that should trip nearly every flag:
+
+```bash
+pwsh tests/mock-windows.ps1 -Scenario problems -OutputDir /tmp/out
+tests/mock-mac.sh problems /tmp/out
+python3 server/server.py --data /tmp/out
+```
+
+## Roadmap
+
+- History and trends (score over time, newly flagged devices)
+- Warranty lookups by serial number
+- Optional Google Sheets / Microsoft 365 export
+- Email the monthly report on a schedule
 
 ## License
 

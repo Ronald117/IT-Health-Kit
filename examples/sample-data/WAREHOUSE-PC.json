@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "collector": {
+    "name": "it-health-kit",
+    "version": "1.0.0",
+    "platform": "windows"
+  },
+  "collectedAt": "2026-11-09T13:49:51-05:00",
+  "checksRun": [
+    "storage",
+    "battery",
+    "uptime",
+    "network",
+    "encryption",
+    "firewall",
+    "antivirus",
+    "screenlock",
+    "updates",
+    "admins",
+    "apps"
+  ],
+  "device": {
+    "hostname": "WAREHOUSE-PC",
+    "manufacturer": "Dell Inc.",
+    "model": "OptiPlex 3060",
+    "modelIdentifier": "20XWCTO1WW",
+    "serialNumber": "EXAMPLE006"
+  },
+  "os": {
+    "name": "Microsoft Windows 11 Pro",
+    "version": "24H2",
+    "build": "26100"
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "cpuCores": 4,
+    "ramGB": 16,
+    "firmwareDate": "2018-09-14",
+    "firmwareAgeYears": 8.3
+  },
+  "user": {
+    "current": "ACME\\warehouse"
+  },
+  "storage": {
+    "sizeGB": 256,
+    "freeGB": 180,
+    "freePct": 70,
+    "type": "SSD",
+    "health": "Healthy"
+  },
+  "battery": {
+    "present": false,
+    "healthPct": null,
+    "cycles": null,
+    "condition": null
+  },
+  "uptime": {
+    "lastBoot": "2026-12-17T13:49:50-05:00",
+    "days": 3.0
+  },
+  "network": {
+    "ip": "10.0.0.25",
+    "mac": "3C-52-82-AA-BB-CC"
+  },
+  "security": {
+    "encryption": {
+      "enabled": true,
+      "method": "BitLocker",
+      "detail": "FullyEncrypted"
+    },
+    "firewall": {
+      "enabled": true,
+      "detail": "All profiles on"
+    },
+    "antivirus": {
+      "enabled": true,
+      "upToDate": true,
+      "products": [
+        "Windows Defender"
+      ]
+    },
+    "screenLock": {
+      "enabled": true,
+      "timeoutMinutes": 10,
+      "source": "Screen saver with password; Sleep, then sign-in required"
+    },
+    "autoLogin": {
+      "enabled": false
+    }
+  },
+  "updates": {
+    "pendingCount": 0,
+    "lastInstalled": "2026-12-14",
+    "daysSinceUpdate": 5
+  },
+  "admins": {
+    "count": 2,
+    "accounts": [
+      "ACME\\Domain Admins",
+      "ACCT-02\\Administrator"
+    ]
+  },
+  "topApps": {
+    "method": "Windows UserAssist (user jdoe)",
+    "apps": [
+      {
+        "name": "Google Chrome",
+        "uses": 412,
+        "lastUsed": "2026-12-19"
+      },
+      {
+        "name": "Microsoft Outlook",
+        "uses": 230,
+        "lastUsed": "2026-12-20"
+      },
+      {
+        "name": "Microsoft Excel",
+        "uses": 187,
+        "lastUsed": "2026-12-18"
+      },
+      {
+        "name": "Teams",
+        "uses": 95,
+        "lastUsed": "2026-12-17"
+      }
+    ]
+  },
+  "flags": [
+    "OLD_HARDWARE"
+  ]
+}

@@ -1,4 +1,7 @@
-# Real inventories contain usernames, IPs, and serial numbers. Keep them out of git.
-device-inventory.csv
+# Real health data contains usernames, IPs, and serial numbers. Keep it out of git.
+health-data/
 *.inventory.csv
+examples/sample-data/checks.conf
+*.tmp.*
+__pycache__/
 .DS_Store

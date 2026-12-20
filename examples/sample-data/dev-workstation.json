@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "collector": {
+    "name": "it-health-kit",
+    "version": "1.0.0",
+    "platform": "linux"
+  },
+  "collectedAt": "2026-12-20T13:48:38-05:00",
+  "checksRun": [
+    "storage",
+    "battery",
+    "uptime",
+    "network",
+    "encryption",
+    "firewall",
+    "antivirus",
+    "screenlock",
+    "updates",
+    "admins",
+    "apps"
+  ],
+  "device": {
+    "hostname": "dev-workstation",
+    "manufacturer": "Dell Inc.",
+    "model": "XPS 15 9530",
+    "modelIdentifier": "XPS 15 9530",
+    "serialNumber": "EXAMPLE005"
+  },
+  "os": {
+    "name": "Ubuntu",
+    "version": "24.04",
+    "build": "6.18.44-fc-v3140"
+  },
+  "hardware": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700H",
+    "cpuCores": 14,
+    "ramGB": 32,
+    "firmwareDate": "2023-05-02",
+    "firmwareAgeYears": 3.6
+  },
+  "user": {
+    "current": "sam"
+  },
+  "storage": {
+    "sizeGB": 954,
+    "freeGB": 402,
+    "freePct": 42,
+    "type": "SSD",
+    "health": "Healthy"
+  },
+  "battery": {
+    "present": true,
+    "healthPct": 88,
+    "cycles": null,
+    "condition": null
+  },
+  "uptime": {
+    "lastBoot": "2026-12-20T13:36:45-05:00",
+    "days": 0.0
+  },
+  "network": {
+    "ip": "10.0.0.61",
+    "mac": "9c:b6:d0:11:22:33"
+  },
+  "security": {
+    "encryption": {
+      "enabled": true,
+      "method": "LUKS",
+      "detail": "Root disk encrypted (LUKS)"
+    },
+    "firewall": {
+      "enabled": true,
+      "detail": "ufw enabled"
+    },
+    "antivirus": {
+      "enabled": false,
+      "upToDate": null,
+      "products": [],
+      "note": "Antivirus is optional on Linux; not flagged"
+    },
+    "screenLock": {
+      "enabled": true,
+      "timeoutMinutes": 30,
+      "source": "GNOME screen lock"
+    },
+    "autoLogin": {
+      "enabled": false
+    }
+  },
+  "updates": {
+    "pendingCount": 14,
+    "lastInstalled": "2026-12-02",
+    "daysSinceUpdate": 18
+  },
+  "admins": {
+    "count": 1,
+    "accounts": [
+      "sam"
+    ]
+  },
+  "topApps": {
+    "method": "GNOME usage scores",
+    "apps": [
+      {
+        "name": "Firefox",
+        "uses": 412,
+        "lastUsed": "2026-12-19"
+      },
+      {
+        "name": "LibreOffice Calc",
+        "uses": 233,
+        "lastUsed": "2026-12-18"
+      },
+      {
+        "name": "Visual Studio Code",
+        "uses": 180,
+        "lastUsed": "2026-12-20"
+      },
+      {
+        "name": "Files",
+        "uses": 120,
+        "lastUsed": "2026-12-18"
+      }
+    ]
+  },
+  "flags": [
+    "SCREEN_LOCK_SLOW",
+    "UPDATES_PENDING"
+  ]
+}

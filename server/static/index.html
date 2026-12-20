@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IT Health Kit</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%232f5bea%22/%3E%3Cpath d=%22M3 8h2l1.5-3 3 6L11 8h2%22 stroke=%22white%22 stroke-width=%221.6%22 fill=%22none%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <h1>IT Health Kit</h1>
+    <div class="source" id="source">Loading…</div>
+    <div class="actions">
+      <button class="btn" id="refresh" type="button">Refresh</button>
+      <a class="btn" href="/api/export.csv">Export CSV</a>
+      <a class="btn primary" href="/report" target="_blank" rel="noopener">Monthly report</a>
+    </div>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button class="active" data-view="overview" role="tab" type="button">Overview</button>
+    <button data-view="devices" role="tab" type="button">Devices</button>
+    <button data-view="settings" role="tab" type="button">Settings</button>
+  </nav>
+
+  <main>
+    <div id="errors"></div>
+
+    <section class="view active" id="view-overview">
+      <div class="tiles" id="tiles"></div>
+      <div class="grid2">
+        <div class="card">
+          <h2>What needs attention</h2>
+          <div id="issues"></div>
+        </div>
+        <div>
+          <div class="card"><h2>Platforms</h2><div id="platforms"></div></div>
+          <div class="card"><h2>Operating systems</h2><div id="osversions"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-devices">
+      <div class="toolbar">
+        <input type="search" id="search" placeholder="Search hostname, user, model, serial, app…" aria-label="Search devices">
+        <select id="filter-platform" aria-label="Platform"><option value="">All platforms</option><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option></select>
+        <select id="filter-status" aria-label="Status"><option value="">Any status</option><option value="high">High priority</option><option value="medium">Medium priority</option><option value="low">Low priority</option><option value="none">Healthy</option><option value="stale">Stale</option></select>
+        <select id="filter-flag" aria-label="Issue"><option value="">Any issue</option></select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th data-sort="severity">Status</th>
+              <th data-sort="hostname">Device</th>
+              <th data-sort="user">User</th>
+              <th data-sort="os">OS</th>
+              <th data-sort="model">Model</th>
+              <th data-sort="age">Last check-in</th>
+              <th data-sort="score">Score</th>
+              <th>Issues</th>
+            </tr>
+          </thead>
+          <tbody id="device-rows"></tbody>
+        </table>
+      </div>
+      <p class="muted" id="device-count"></p>
+    </section>
+
+    <section class="view" id="view-settings">
+      <div class="grid2">
+        <div class="card">
+          <h2>Checks</h2>
+          <p class="muted">Turn checks on or off for every computer. Collectors pick up changes on their next run.</p>
+          <div id="modules"></div>
+        </div>
+        <div class="card">
+          <h2>Thresholds</h2>
+          <p class="muted">When a value crosses these limits, the device gets flagged.</p>
+          <div id="thresholds"></div>
+        </div>
+      </div>
+      <div class="save-row">
+        <button class="btn primary" id="save" type="button">Save settings</button>
+        <span id="save-status"></span>
+      </div>
+    </section>
+  </main>
+
+  <div class="drawer-bg" id="drawer-bg"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div><h2 id="drawer-title"></h2><div class="muted" id="drawer-sub"></div></div>
+      <button class="btn" id="drawer-close" type="button" aria-label="Close">Close</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <script src="/static/common.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

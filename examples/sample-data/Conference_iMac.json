@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "collector": { "name": "it-health-kit", "version": "1.0.0", "platform": "macos" },
+  "collectedAt": "2026-12-20T13:49:51-05:00",
+  "checksRun": ["storage","battery","uptime","network","encryption","firewall","antivirus","screenlock","updates","admins","apps"],
+  "device": { "hostname": "Conference iMac", "manufacturer": "Apple", "model": "iMac", "modelIdentifier": "iMac19,1", "serialNumber": "EXAMPLE003" },
+  "os": { "name": "macOS", "version": "13.7.4", "build": "25C56" },
+  "hardware": { "cpu": "6-Core Intel Core i5", "cpuCores": 11, "ramGB": 8, "firmwareDate": null, "firmwareAgeYears": null },
+  "user": { "current": "alee" },
+  "storage": { "sizeGB": 953, "freeGB": 104, "freePct": 11, "type": "SSD", "health": "Healthy" },
+  "battery": { "present": false, "healthPct": null, "cycles": null, "condition": null },
+  "uptime": { "lastBoot": "2026-11-01T13:49:51-05:00", "days": 49.0 },
+  "network": { "ip": "10.0.0.44", "mac": "a1:b2:c3:d4:e5:f6" },
+  "security": { "encryption": { "enabled": false, "method": "FileVault", "detail": "Off" }, "firewall": { "enabled": false, "detail": "macOS firewall off" }, "antivirus": { "enabled": true, "upToDate": false, "products": ["XProtect 5300 (built-in)", "Malwarebytes"], "gatekeeper": true }, "screenLock": { "enabled": false, "timeoutMinutes": null, "source": "None found" }, "autoLogin": { "enabled": true } },
+  "updates": { "pendingCount": 2, "lastInstalled": "2026-09-21", "daysSinceUpdate": 90 },
+  "admins": { "count": 4, "accounts": ["alee", "conference", "intern", "bob"] },
+  "topApps": { "method": "macOS Spotlight launch counts", "apps": [{ "name": "Safari", "uses": 340, "lastUsed": "2026-12-19" }, { "name": "Slack", "uses": 290, "lastUsed": "2026-12-19" }, { "name": "Adobe Photoshop 2026", "uses": 120, "lastUsed": null }, { "name": "Mail", "uses": 80, "lastUsed": "2026-12-01" }] },
+  "flags": ["OS_UNSUPPORTED","LOW_DISK","LONG_UPTIME","NOT_ENCRYPTED","FIREWALL_OFF","AV_OUTDATED","NO_SCREEN_LOCK","AUTO_LOGIN","UPDATES_PENDING","UPDATES_STALE","TOO_MANY_ADMINS"]
+}

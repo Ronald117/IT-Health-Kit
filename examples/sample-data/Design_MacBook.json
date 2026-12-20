@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "collector": { "name": "it-health-kit", "version": "1.0.0", "platform": "macos" },
+  "collectedAt": "2026-12-20T13:49:50-05:00",
+  "checksRun": ["storage","battery","uptime","network","encryption","firewall","antivirus","screenlock","updates","admins","apps"],
+  "device": { "hostname": "Design MacBook", "manufacturer": "Apple", "model": "MacBook Pro", "modelIdentifier": "Mac15,6", "serialNumber": "EXAMPLE003" },
+  "os": { "name": "macOS", "version": "26.2", "build": "25C56" },
+  "hardware": { "cpu": "Apple M3 Pro", "cpuCores": 11, "ramGB": 18, "firmwareDate": null, "firmwareAgeYears": null },
+  "user": { "current": "alee" },
+  "storage": { "sizeGB": 953, "freeGB": 572, "freePct": 60, "type": "SSD", "health": "Healthy" },
+  "battery": { "present": true, "healthPct": 91, "cycles": 212, "condition": "Normal" },
+  "uptime": { "lastBoot": "2026-12-13T13:49:50-05:00", "days": 7.0 },
+  "network": { "ip": "10.0.0.44", "mac": "a1:b2:c3:d4:e5:f6" },
+  "security": { "encryption": { "enabled": true, "method": "FileVault", "detail": "On" }, "firewall": { "enabled": true, "detail": "macOS firewall on" }, "antivirus": { "enabled": true, "upToDate": true, "products": ["XProtect 5300 (built-in)", "Malwarebytes"], "gatekeeper": true }, "screenLock": { "enabled": true, "timeoutMinutes": 11, "source": "Screen saver or display sleep, then password" }, "autoLogin": { "enabled": false } },
+  "updates": { "pendingCount": 0, "lastInstalled": "2026-12-15", "daysSinceUpdate": 5 },
+  "admins": { "count": 1, "accounts": ["alee"] },
+  "topApps": { "method": "macOS Spotlight launch counts", "apps": [{ "name": "Safari", "uses": 340, "lastUsed": "2026-12-19" }, { "name": "Slack", "uses": 290, "lastUsed": "2026-12-19" }, { "name": "Adobe Photoshop 2026", "uses": 120, "lastUsed": null }, { "name": "Mail", "uses": 80, "lastUsed": "2026-12-01" }] },
+  "flags": []
+}
