@@ -1,7 +1,8 @@
 # Data format
 
 Every collector (Windows, Mac, Linux) writes one JSON file per device to the output folder:
-`<hostname>.json`. Each run overwrites that device's file, so the folder always holds the
+`<hostname>-<id>.json`. The ID is a short hash that stays the same between runs, so computers that
+share a name get separate files (it's left off if the computer has no usable ID). Each run overwrites that device's file, so the folder always holds the
 latest check-in for every machine. Many machines can write to the same shared folder at
 once without file-locking problems, because each one writes only its own file.
 
@@ -11,11 +12,11 @@ collector couldn't read is `null`.
 ```jsonc
 {
   "schema": 1,
-  "collector": { "name": "it-health-kit", "version": "1.0.0", "platform": "windows|macos|linux" },
+  "collector": { "name": "it-health-kit", "version": "1.1.0", "platform": "windows|macos|linux" },
   "collectedAt": "2026-12-20T13:30:00-05:00",
   "checksRun": ["storage", "firewall", "..."],
 
-  "device":   { "hostname": "", "manufacturer": "", "model": "", "modelIdentifier": "", "serialNumber": "" },
+  "device":   { "id": "3fa92c1b", "hostname": "", "manufacturer": "", "model": "", "modelIdentifier": "", "serialNumber": "" },
   "os":       { "name": "", "version": "", "build": "" },
   "hardware": { "cpu": "", "cpuCores": 8, "ramGB": 16, "firmwareDate": "2024-03-08", "firmwareAgeYears": 2.8 },
 
@@ -52,8 +53,8 @@ collector couldn't read is `null`.
 | `OS_UNSUPPORTED` | High | OS no longer gets security updates |
 | `AUTO_LOGIN` | High | Computer signs in automatically with no password |
 | `UPDATES_PENDING` | Medium | Updates are waiting to be installed |
-| `UPDATES_STALE` | Medium | No update installed recently |
-| `NO_SCREEN_LOCK` | Medium | Screen never locks when left idle |
+| `UPDATES_STALE` | Medium | No update installed recently (on Macs, only when an update is waiting or can't be checked) |
+| `NO_SCREEN_LOCK` | Medium | Screen never locks when left idle (not raised when nobody is signed in to check) |
 | `SCREEN_LOCK_SLOW` | Medium | Screen takes too long to lock |
 | `TOO_MANY_ADMINS` | Medium | More accounts have admin rights than needed |
 | `LOW_DISK` | Medium | Disk is nearly full |

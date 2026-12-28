@@ -2,7 +2,7 @@
 #
 # IT Health Kit collector for Linux.
 # Checks hardware, storage, security, updates, admin accounts, screen lock, and
-# most-used apps, then writes <hostname>.json to the output folder.
+# most-used apps, then writes <hostname>-<id>.json to the output folder.
 #
 # Works on Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE, and most systemd distros.
 # Runs without root; a few values (serial number, disk health) need sudo.
@@ -19,7 +19,7 @@
 #   ./health-check.sh --skip updates,apps
 
 set -u
-VERSION="1.0.0"
+VERSION="1.1.0"
 MODULES="storage battery uptime network encryption firewall antivirus updates admins screenlock apps"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -107,6 +107,11 @@ case "$MODEL" in ''|"None"|"Not Specified"|"To be filled"*|"System Version"|0*) 
 MODEL_ID=$(readf $DMI/product_name)
 SERIAL=$(readf $DMI/product_serial)
 [ -z "$SERIAL" ] && [ -e $DMI/product_serial ] && SERIAL="Unknown (needs sudo)"
+# Short ID that stays the same between runs (with or without sudo), so two computers with
+# the same name get separate files. Hashed because machine-id shouldn't be shared as is.
+DEVICE_ID=""
+MACHINE_ID=$(readf /etc/machine-id)
+[ -n "$MACHINE_ID" ] && DEVICE_ID=$(printf '%s' "it-health-kit:$MACHINE_ID" | sha256sum | cut -c1-8)
 BIOS_DATE_RAW=$(readf $DMI/bios_date)   # MM/DD/YYYY
 FW_DATE=""; FW_AGE=""
 if printf '%s' "$BIOS_DATE_RAW" | grep -Eq '^[0-9]{2}/[0-9]{2}/[0-9]{4}$'; then
@@ -133,7 +138,7 @@ CURRENT_USER=$(who 2>/dev/null | awk '$2 ~ /^(:|tty|seat)/ {print $1; exit}')
 [ -n "$FW_AGE" ] && [ "${FW_AGE%.*}" -ge "$CFG_refresh_years" ] && add_flag OLD_HARDWARE
 # Distro end-of-life varies too much to hard-code; watch UPDATES_STALE instead.
 
-section device "{ \"hostname\": $(js "$HOSTNAME_VAL"), \"manufacturer\": $(js "$VENDOR"), \"model\": $(js "$MODEL"), \"modelIdentifier\": $(js "$MODEL_ID"), \"serialNumber\": $(js "$SERIAL") }"
+section device "{ \"id\": $(js "$DEVICE_ID"), \"hostname\": $(js "$HOSTNAME_VAL"), \"manufacturer\": $(js "$VENDOR"), \"model\": $(js "$MODEL"), \"modelIdentifier\": $(js "$MODEL_ID"), \"serialNumber\": $(js "$SERIAL") }"
 section os "{ \"name\": $(js "$OS_NAME"), \"version\": $(js "$OS_VERSION"), \"build\": $(js "$OS_BUILD") }"
 section hardware "{ \"cpu\": $(js "$CPU"), \"cpuCores\": $(jn "$CORES"), \"ramGB\": $(jn "$RAM_GB"), \"firmwareDate\": $(js "$FW_DATE"), \"firmwareAgeYears\": $(jn "$FW_AGE") }"
 section user "{ \"current\": $(js "$CURRENT_USER") }"
@@ -368,7 +373,7 @@ fi
 # --- Write ------------------------------------------------------------------
 mkdir -p "$OUTPUT_DIR"
 SAFE_NAME=$(printf '%s' "$HOSTNAME_VAL" | sed 's/[^A-Za-z0-9._-]/_/g')
-OUT_FILE="$OUTPUT_DIR/$SAFE_NAME.json"
+OUT_FILE="$OUTPUT_DIR/$SAFE_NAME${DEVICE_ID:+-$DEVICE_ID}.json"
 TMP_OUT="$OUT_FILE.tmp.$$"
 {
   printf '{\n  "schema": 1,\n  "collector": { "name": "it-health-kit", "version": "%s", "platform": "linux" },\n' "$VERSION"

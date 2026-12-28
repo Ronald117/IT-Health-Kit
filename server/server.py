@@ -2,7 +2,7 @@
 """
 IT Health Kit - local dashboard server.
 
-Reads the <hostname>.json files that the collectors write into a shared folder and
+Reads the <hostname>-<id>.json files that the collectors write into a shared folder and
 serves a dashboard, a printable monthly report, a CSV export, and a settings page
 that writes checks.conf back into the same folder.
 
@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
@@ -143,6 +143,25 @@ def parse_time(value):
         return None
 
 
+def drop_superseded(devices):
+    """Hide a file from collector 1.0 (no device id) once the same computer reports with an id."""
+    def key(d):
+        return (get(d, "collector", "platform"), get(d, "device", "hostname"),
+                get(d, "device", "serialNumber"), get(d, "device", "modelIdentifier"))
+
+    newest = {}
+    for d in devices:
+        when = parse_time(d.get("collectedAt"))
+        if get(d, "device", "id") and when:
+            newest[key(d)] = max(when, newest.get(key(d), when))
+
+    def superseded(d):
+        when = parse_time(d.get("collectedAt"))
+        return not get(d, "device", "id") and key(d) in newest and (when is None or when <= newest[key(d)])
+
+    return [d for d in devices if not superseded(d)]
+
+
 def load_devices(data_dir, stale_days, demo=False):
     devices, errors = [], []
     now = datetime.now(timezone.utc)
@@ -178,6 +197,7 @@ def load_devices(data_dir, stale_days, demo=False):
         }
         devices.append(data)
 
+    devices = drop_superseded(devices)
     if demo and devices:
         # Demo mode: measure ages from the newest check-in, so sample data never goes stale
         times = [parse_time(d.get("collectedAt")) for d in devices]
