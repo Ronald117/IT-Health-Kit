@@ -56,7 +56,17 @@ python3 server/server.py --data examples/sample-data --demo --open
 
 That opens the dashboard with six sample computers (two Windows, two Mac, one Linux, and one that's stopped checking in).
 
-### 2. Collect from real computers
+### 2. Check your own computer
+
+Double-click **`Start IT Health Kit.command`** on a Mac or **`Start IT Health Kit.cmd`** on Windows. The dashboard opens in your browser. Choose what to check, set your limits, and click **Save and check this computer**. Results are saved in a folder called `IT Health Kit Data` in your home folder.
+
+- **Python 3.8 or newer is required.** Windows doesn't include it, so the launcher tells you where to get it.
+- **Mac, if you downloaded a ZIP:** macOS may block the launcher the first time. Open System Settings → Privacy & Security and click **Open Anyway**.
+- **Windows:** without administrator rights, BitLocker and battery details may be less complete.
+
+To check a whole office, use the steps below.
+
+### 3. Collect from real computers
 
 Pick a shared folder every computer can write to: a network share, a synced folder (OneDrive, Dropbox, Google Drive), or a USB stick for walk-around audits.
 
@@ -76,7 +86,7 @@ powershell -ExecutionPolicy Bypass -File .\collectors\windows\Invoke-HealthCheck
 ./collectors/linux/health-check.sh -o /mnt/it-share/health-data
 ```
 
-### 3. Open the dashboard
+### 4. Open the dashboard for the shared folder
 
 ```bash
 python3 server/server.py --data /path/to/health-data --open
@@ -137,6 +147,7 @@ Each computer starts at 100 and loses 20 points per high-priority issue, 8 per m
 ## Security and privacy
 
 - **The data is sensitive.** It includes usernames, serial numbers, IPs, admin account names, and app usage. Keep the shared folder readable only by IT staff.
+- **Checks can only be started from the computer running the dashboard,** never from elsewhere on the network, even with `--allow-remote-settings`.
 - **The server listens on `127.0.0.1` by default** (this computer only). Use `--host 0.0.0.0` to let others on your network view it. Settings can only be changed from the host computer unless you add `--allow-remote-settings`.
 - **Settings changes require a custom request header,** so other websites can't change your settings through your browser.
 - **App usage is opt-out.** If tracking which apps people use isn't appropriate for your organization, set `apps=0`.

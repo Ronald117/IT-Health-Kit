@@ -12,9 +12,10 @@
     <h1>IT Health Kit</h1>
     <div class="source" id="source">Loading…</div>
     <div class="actions">
+      <button class="btn primary" id="check" type="button" hidden>Check this computer</button>
       <button class="btn" id="refresh" type="button">Refresh</button>
       <a class="btn" href="/api/export.csv">Export CSV</a>
-      <a class="btn primary" href="/report" target="_blank" rel="noopener">Monthly report</a>
+      <a class="btn" href="/report" target="_blank" rel="noopener">Monthly report</a>
     </div>
   </header>
   <nav class="tabs" role="tablist">
@@ -68,10 +69,15 @@
     </section>
 
     <section class="view" id="view-settings">
+      <div class="save-row">
+        <button class="btn primary" id="run" type="button" hidden>Save and check this computer</button>
+        <button class="btn" id="save" type="button">Save settings</button>
+        <span id="save-status" role="status"></span>
+      </div>
       <div class="grid2">
         <div class="card">
           <h2>Checks</h2>
-          <p class="muted">Turn checks on or off for every computer. Collectors pick up changes on their next run.</p>
+          <p class="muted">Choose what to look at. These settings apply to every computer that uses this folder, starting with its next check.</p>
           <div id="modules"></div>
         </div>
         <div class="card">
@@ -79,10 +85,6 @@
           <p class="muted">When a value crosses these limits, the device gets flagged.</p>
           <div id="thresholds"></div>
         </div>
-      </div>
-      <div class="save-row">
-        <button class="btn primary" id="save" type="button">Save settings</button>
-        <span id="save-status"></span>
       </div>
     </section>
   </main>

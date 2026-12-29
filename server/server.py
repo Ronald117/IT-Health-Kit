@@ -13,14 +13,20 @@ Standard library only (Python 3.8+). No pip install needed.
 
 By default it listens on 127.0.0.1 (this computer only). Use --host 0.0.0.0 to let
 other computers on your network view it; settings can still only be changed from
-this computer unless you add --allow-remote-settings.
+this computer unless you add --allow-remote-settings. Checks can only ever be started
+from this computer.
 """
 
 import argparse
 import csv
+import errno
+import http.client
 import io
 import json
 import os
+import re
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -31,9 +37,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+COLLECTORS_DIR = Path(__file__).resolve().parent.parent / "collectors"
 MAX_FILE_BYTES = 2 * 1024 * 1024
+DEFAULT_PORT = 8080
+CHECK_TIMEOUT = 15 * 60  # seconds; update checks can be slow
 
 # --- Flag catalog: severity, plain-English meaning, and what to do -----------
 FLAGS = {
@@ -251,6 +260,71 @@ def devices_csv(devices):
     return out.getvalue()
 
 
+# --- Checking this computer ---------------------------------------------------
+def collector_command(data_dir):
+    """The collector for this computer, or None if there isn't one. Nothing here comes from the browser."""
+    if sys.platform == "win32":
+        script = COLLECTORS_DIR / "windows" / "Invoke-HealthCheck.ps1"
+        cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+               "-File", str(script), "-OutputDir", str(data_dir)]
+    else:
+        script = COLLECTORS_DIR / ("mac" if sys.platform == "darwin" else "linux") / "health-check.sh"
+        cmd = ["bash", str(script), "-o", str(data_dir)]
+    return cmd if script.is_file() else None
+
+
+class CheckRunner:
+    """Runs this computer's collector in the background, one run at a time."""
+
+    def __init__(self, command, timeout=CHECK_TIMEOUT):
+        self.command = command
+        self.timeout = timeout
+        self.lock = threading.Lock()
+        self.state = {"running": False, "startedAt": None, "ok": None, "message": None, "file": None}
+
+    def start(self):
+        with self.lock:
+            if self.state["running"]:
+                return False
+            self.state = {"running": True, "startedAt": datetime.now(timezone.utc).isoformat(),
+                          "ok": None, "message": None, "file": None}
+        threading.Thread(target=self._run, daemon=True).start()
+        return True
+
+    def status(self):
+        with self.lock:
+            return dict(self.state)
+
+    def _run(self):
+        try:
+            ok, message, name = self._execute()
+        except Exception as exc:  # always report back, or the page would wait forever
+            ok, message, name = False, f"Couldn't start the check: {exc}", None
+        with self.lock:
+            self.state.update(running=False, ok=ok, message=message, file=name)
+
+    def _execute(self):
+        # Own process group, so a timeout also stops whatever the collector started
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+        proc = subprocess.Popen(self.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, **options)
+        try:
+            out, err = proc.communicate(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return False, f"The check was stopped because it took longer than {self.timeout // 60} minutes.", None
+        text = out.decode("utf-8", errors="replace")
+        saved = re.search(r"Saved to:\s*(.+?\.json)", re.sub(r"[\r\n]", "", text))
+        if proc.returncode != 0 or not saved:
+            detail = err.decode("utf-8", errors="replace").strip() or "It didn't say why."
+            return False, f"The check didn't finish. {detail[:600]}", None
+        return True, "Check finished.", re.split(r"[\\/]", saved.group(1))[-1]
+
+
 # --- HTTP handler ------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
     server_version = f"ITHealthKit/{VERSION}"
@@ -306,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                 "thresholds": [{"key": k, "default": dv, "label": l, "min": mn, "max": mx} for k, dv, l, mn, mx in THRESHOLDS],
                 "canEdit": self.can_edit(),
             })
+        if path == "/api/run":
+            return self.send_json(self.run_status())
         if path == "/api/export.csv":
             devices, _ = load_devices(self.server.data_dir, self.server.stale_days, self.server.demo)
             name = f"it-health-{datetime.now().strftime('%Y-%m-%d')}.csv"
@@ -313,11 +389,40 @@ class Handler(BaseHTTPRequestHandler):
                                   {"Content-Disposition": f'attachment; filename="{name}"'})
         self.send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
+    def is_local(self):
+        """True for this computer's own browser. Checking the Host header as well stops a website
+        from pointing its own name at this computer to get past the browser's cross-site rules."""
+        host = re.sub(r":\d+$", "", self.headers.get("Host") or "").lower()
+        return (self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+                and host in ("localhost", "127.0.0.1", "[::1]"))
+
     def can_edit(self):
-        return self.server.allow_remote_settings or self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        return self.server.allow_remote_settings or self.is_local()
+
+    def run_status(self):
+        """Whether this browser may start a check, plus the latest run. Only this computer sees details."""
+        runner = self.server.runner
+        if not self.is_local() or runner is None:
+            return {"available": False, "running": False, "firstUse": False}
+        first = (not (self.server.data_dir / "checks.conf").is_file()
+                 and len(list(self.server.data_dir.glob("*.json"))) <= 1)
+        return {"available": True, "firstUse": first, **runner.status()}
+
+    def start_run(self):
+        if self.headers.get("X-IHK-Request") != "1":
+            return self.send_json({"error": "Missing request header"}, HTTPStatus.FORBIDDEN)
+        if not self.is_local():
+            return self.send_json({"error": "A check can only be started on the computer running the dashboard"}, HTTPStatus.FORBIDDEN)
+        if self.server.runner is None:
+            return self.send_json({"error": "Checks aren't available here (demo mode, or the collectors folder is missing)"}, HTTPStatus.CONFLICT)
+        if not self.server.runner.start():
+            return self.send_json({"error": "A check is already running"}, HTTPStatus.CONFLICT)
+        return self.send_json(self.run_status(), HTTPStatus.ACCEPTED)
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/run":
+            return self.start_run()
         if path != "/api/config":
             return self.send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
         # Custom header blocks cross-site form posts (browsers won't send it cross-origin without a preflight we never approve)
@@ -359,11 +464,43 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(HTTPStatus.OK, target.read_bytes(), types.get(target.suffix, "application/octet-stream"))
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows, address reuse would let two dashboards share one port without an error
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
+def already_serving(port, data_dir):
+    """True if a dashboard for the same folder is already open on this port."""
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", "/api/config")
+        res = conn.getresponse()
+        return (res.getheader("Server", "").startswith("ITHealthKit/")
+                and json.loads(res.read()).get("path") == str(data_dir / "checks.conf"))
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def open_server(host, port, data_dir):
+    """Listen on the given port. With no port given, use the first free one from 8080 up.
+    Returns (server, port), where server is None if this dashboard is already open."""
+    for candidate in ([port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + 10)):
+        try:
+            return Server((host, candidate), Handler), candidate
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+                raise
+            if already_serving(candidate, data_dir):
+                return None, candidate
+    sys.exit(f"Port {port if port is not None else DEFAULT_PORT} is being used by another program. Try a different one, such as --port 8090.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="IT Health Kit dashboard server")
     parser.add_argument("--data", default="health-data", help="Folder the collectors write to (default: ./health-data)")
     parser.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: 127.0.0.1, this computer only)")
-    parser.add_argument("--port", type=int, default=8080, help="Port (default: 8080)")
+    parser.add_argument("--port", type=int, help="Port (default: 8080, or the next free one)")
     parser.add_argument("--stale-days", type=int, default=30, help="Mark devices stale after this many days without a check-in")
     parser.add_argument("--allow-remote-settings", action="store_true", help="Let other computers change settings (off by default)")
     parser.add_argument("--open", action="store_true", help="Open the dashboard in your browser")
@@ -371,18 +508,26 @@ def main():
     parser.add_argument("--demo", action="store_true", help="Treat the newest file as 'now' (for the sample data)")
     args = parser.parse_args()
 
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
-    httpd.data_dir = Path(args.data).expanduser().resolve()
+    data_dir = Path(args.data).expanduser().resolve()
+    httpd, port = open_server(args.host, args.port, data_dir)
+    url = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0', '::') else args.host}:{port}/"
+    if httpd is None:
+        print(f"The dashboard is already open at {url}")
+        if args.open:
+            webbrowser.open(url)
+        return
+    httpd.data_dir = data_dir
     httpd.stale_days = args.stale_days
     httpd.allow_remote_settings = args.allow_remote_settings
     httpd.verbose = args.verbose
     httpd.demo = args.demo
+    command = None if args.demo else collector_command(data_dir)
+    httpd.runner = CheckRunner(command) if command else None
 
-    url = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0', '::') else args.host}:{args.port}/"
     print(f"IT Health Kit {VERSION}")
     print(f"  Reading:   {httpd.data_dir}")
     print(f"  Dashboard: {url}")
-    print("  Press Ctrl+C to stop.")
+    print("  Keep this window open while you use it. Press Ctrl+C to stop.")
     if args.open:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:

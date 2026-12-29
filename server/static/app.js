@@ -2,7 +2,7 @@
 "use strict";
 
 const { esc, get } = IHK;
-const state = { data: null, sort: { key: "severity", dir: 1 }, config: null };
+const state = { data: null, sort: { key: "severity", dir: 1 }, config: null, run: { available: false }, checking: false };
 const $ = (id) => document.getElementById(id);
 
 /* ---------- Tabs ---------- */
@@ -13,6 +13,7 @@ function showView(name) {
   document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   if (name === "settings" && !state.config) loadSettings();
+  updateCheckButton(name);
 }
 
 /* ---------- Load ---------- */
@@ -44,7 +45,7 @@ function renderOverview() {
   const { devices, flags } = state.data;
   if (!devices.length) {
     $("tiles").innerHTML = "";
-    $("issues").innerHTML = `<div class="empty">No devices yet.<br><br>Run a collector on a computer with <code>-o "${esc(state.data.dataDir)}"</code>, then click Refresh.</div>`;
+    $("issues").innerHTML = `<div class="empty">No devices yet.<br><br>${state.run.available ? 'Click <strong>Check this computer</strong> to add this one. For others, run' : "Run"} a collector on each computer with <code>-o "${esc(state.data.dataDir)}"</code>, then click Refresh.</div>`;
     $("platforms").innerHTML = $("osversions").innerHTML = '<span class="muted">No data</span>';
     return;
   }
@@ -252,30 +253,101 @@ async function loadSettings() {
       <div><strong>${esc(th.label)}</strong><div class="desc">Default ${esc(th.default)}</div></div>
       <input type="number" data-key="${esc(th.key)}" value="${esc(c.values[th.key])}" min="${th.min}" max="${th.max}" ${c.canEdit ? "" : "disabled"} aria-label="${esc(th.label)}">
     </div>`).join("");
-  $("save-status").textContent = c.canEdit
-    ? (c.exists ? `Editing ${c.path}` : `No checks.conf in the shared folder yet. Saving creates ${c.path}`)
-    : "Settings can only be changed on the computer running the server.";
+  if (state.checking) return;
+  setStatus(c.canEdit
+    ? state.run.firstUse ? "Choose what to check and set your limits, then run your first check." : (c.exists ? `Editing ${c.path}` : `No checks.conf in the shared folder yet. Saving creates ${c.path}`)
+    : "Settings can only be changed on the computer running the server.");
   $("save").disabled = !c.canEdit;
 }
-$("save").addEventListener("click", async () => {
+function setStatus(text, isError = false) {
+  $("save-status").textContent = text;
+  $("save-status").classList.toggle("error", isError);
+}
+/* Save the form. Returns true if it worked. */
+async function saveSettings() {
+  if (!state.config) return false;
   const values = {};
   document.querySelectorAll("#modules input[data-key]").forEach((el) => { values[el.dataset.key] = el.checked ? 1 : 0; });
   for (const el of document.querySelectorAll("#thresholds input[data-key]")) {
     const n = Number(el.value);
     if (!Number.isInteger(n) || n < Number(el.min) || n > Number(el.max)) {
-      $("save-status").textContent = `${el.getAttribute("aria-label")} must be a whole number from ${el.min} to ${el.max}.`;
+      setStatus(`${el.getAttribute("aria-label")} must be a whole number from ${el.min} to ${el.max}.`, true);
       el.focus();
-      return;
+      return false;
     }
     values[el.dataset.key] = n;
   }
-  $("save-status").textContent = "Saving…";
+  setStatus("Saving…");
   try {
     await IHK.fetchJSON("/api/config", { method: "POST", headers: { "Content-Type": "application/json", "X-IHK-Request": "1" }, body: JSON.stringify({ values }) });
-    $("save-status").textContent = `Saved to ${state.config.path}. Computers use the new settings on their next check.`;
+    setStatus(`Saved to ${state.config.path}. Computers use the new settings on their next check.`);
+    return true;
   } catch (err) {
-    $("save-status").textContent = `Couldn't save: ${err.message}`;
+    setStatus(`Couldn't save: ${err.message}`, true);
+    return false;
   }
+}
+$("save").addEventListener("click", saveSettings);
+
+/* ---------- Check this computer ---------- */
+$("check").addEventListener("click", () => showView("settings"));
+$("run").addEventListener("click", async () => {
+  if (state.checking) return;
+  setChecking(true);
+  try {
+    if (!(await saveSettings())) return setChecking(false);
+    await IHK.fetchJSON("/api/run", { method: "POST", headers: { "X-IHK-Request": "1" } });
+  } catch (err) {
+    setChecking(false);
+    return setStatus(`Couldn't start the check: ${err.message}`, true);
+  }
+  watchCheck();
 });
 
-refresh();
+/* The header button leads to Settings, so it has no use while Settings is open. */
+function updateCheckButton(view) {
+  $("check").hidden = !state.run.available || view === "settings";
+}
+
+function setChecking(on) {
+  state.checking = on;
+  $("run").disabled = $("save").disabled = on;
+  $("run").textContent = on ? "Checking…" : "Save and check this computer";
+  $("check").textContent = on ? "Checking…" : "Check this computer";
+}
+
+async function watchCheck() {
+  setChecking(true);
+  const started = Date.now();
+  let run, misses = 0;
+  do {
+    setStatus(`Checking this computer… ${Math.round((Date.now() - started) / 1000)}s. Looking for updates can take a minute or more.`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try { run = await IHK.fetchJSON("/api/run"); misses = 0; } catch (err) {
+      run = { running: true };
+      if (++misses >= 5) {
+        setChecking(false);
+        return setStatus("Lost contact with the dashboard. Is its window still open?", true);
+      }
+    }
+  } while (run.running);
+  setChecking(false);
+  if (!run.ok) return setStatus(run.message || "The check didn't finish.", true);
+  state.run = run;
+  setStatus("Check finished.");
+  await refresh();
+  ["search", "filter-platform", "filter-status", "filter-flag"].forEach((id) => { $(id).value = ""; });
+  renderDevices();
+  showView("devices");
+  openDevice(run.file);
+}
+
+(async () => {
+  try { state.run = await IHK.fetchJSON("/api/run"); } catch (err) { /* refresh() reports connection problems */ }
+  $("run").hidden = !state.run.available;
+  updateCheckButton("overview");
+  if (!state.run.available) $("save").classList.add("primary");
+  await refresh();
+  if (state.run.running) { showView("settings"); watchCheck(); }
+  else if (state.run.firstUse) showView("settings");
+})();
