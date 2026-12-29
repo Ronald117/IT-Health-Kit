@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     IT Health Kit collector for Windows. Checks hardware, storage, security, updates,
-    admin accounts, screen lock, and most-used apps, then writes <hostname>.json.
+    admin accounts, screen lock, and most-used apps, then writes <hostname>-<id>.json.
 
 .DESCRIPTION
     Run it on each Windows PC, pointing -OutputDir at a shared folder. Each PC writes
@@ -14,7 +14,7 @@
     values (such as BitLocker details) are more complete when run as Administrator.
 
 .PARAMETER OutputDir
-    Folder to write <hostname>.json into. Default: .\health-data
+    Folder to write <hostname>-<id>.json into. Default: .\health-data
 
 .PARAMETER Config
     Path to a checks.conf file. If omitted, the collector looks for checks.conf in
@@ -25,6 +25,10 @@
 
 .PARAMETER Skip
     Skip these checks (for example: -Skip apps,updates).
+
+.PARAMETER ShareCredential
+    Path to a saved share account, created by Install-ScheduledCheck.ps1 -UseShareAccount.
+    Used to connect to OutputDir when the computer itself has no access to the share.
 
 .PARAMETER Quiet
     Don't print the console summary.
@@ -42,12 +46,30 @@ param(
     [string]$Config,
     [string[]]$Only,
     [string[]]$Skip,
+    [string]$ShareCredential,
     [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Stop'
-$CollectorVersion = '1.0.0'
+$CollectorVersion = '1.1.0'
 $Modules = @('storage', 'battery', 'uptime', 'network', 'encryption', 'firewall', 'antivirus', 'updates', 'admins', 'screenlock', 'apps')
+
+# --- Connect to the share (optional) ----------------------------------------
+if ($ShareCredential) {
+    try {
+        Add-Type -AssemblyName System.Security
+        $saved = Get-Content -LiteralPath $ShareCredential -Raw | ConvertFrom-Json
+        $plain = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($saved.password), $null, 'LocalMachine')
+        $secure = ConvertTo-SecureString -String ([Text.Encoding]::UTF8.GetString($plain)) -AsPlainText -Force
+        $shareRoot = [regex]::Match($OutputDir, '^\\\\[^\\]+\\[^\\]+').Value
+        if (-not $shareRoot) { throw 'OutputDir must be a network path such as \\server\share\folder.' }
+        $cred = New-Object System.Management.Automation.PSCredential($saved.user, $secure)
+        New-PSDrive -Name IHKShare -PSProvider FileSystem -Root $shareRoot -Credential $cred | Out-Null
+    } catch {
+        [Console]::Error.WriteLine("Couldn't connect to $OutputDir with the saved share account: $($_.Exception.Message)")
+        exit 1
+    }
+}
 
 # --- Configuration ----------------------------------------------------------
 $cfg = [ordered]@{
@@ -65,7 +87,7 @@ if ($PSScriptRoot) {
     $candidates += (Join-Path -Path $PSScriptRoot -ChildPath 'checks.conf')
     $candidates += (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'checks.conf')
 }
-foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c)) { $configPath = $c; break } }
+foreach ($c in $candidates) { if ($c -and (Test-Path -LiteralPath $c -ErrorAction SilentlyContinue)) { $configPath = $c; break } }
 
 if ($configPath) {
     foreach ($line in Get-Content -LiteralPath $configPath) {
@@ -90,6 +112,22 @@ function Try-Get {
 }
 function IsoDate($dt) { if ($dt) { return ([datetime]$dt).ToString('yyyy-MM-ddTHH:mm:sszzz') } else { return $null } }
 
+# Find the person using this computer. Their settings live in their own part of the registry,
+# which isn't HKCU when this runs as SYSTEM or under a separate admin account.
+function Get-SignedInUserSid {
+    $me = Try-Get { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    $sids = @(Try-Get {
+        Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" |
+            ForEach-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid } | Where-Object { $_ }
+    })
+    if ($me -and $sids -contains $me) { return $me }
+    if ($sids.Count -gt 0 -and $sids[0]) { return $sids[0] }
+    if ($me -and $me -ne 'S-1-5-18' -and [Environment]::UserInteractive) { return $me }
+    return $null
+}
+$userSid = Get-SignedInUserSid
+$userHive = if ($userSid) { "Registry::HKEY_USERS\$userSid" } else { $null }
+
 $now = Get-Date
 $flags = New-Object System.Collections.Generic.List[string]
 $checksRun = New-Object System.Collections.Generic.List[string]
@@ -107,6 +145,15 @@ $bios = Get-CimInstance -ClassName Win32_BIOS
 $csp  = Get-CimInstance -ClassName Win32_ComputerSystemProduct
 $cpu  = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
 
+# Short ID that stays the same between runs, so two PCs with the same name get separate files
+$machineGuid = Try-Get { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography').MachineGuid } ''
+$deviceId = $null
+if ($machineGuid) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$machineGuid|$("$($bios.SerialNumber)".Trim())"))
+    $deviceId = -join ($hash[0..3] | ForEach-Object { $_.ToString('x2') })
+}
+
 $manufacturer = "$($cs.Manufacturer)".Trim()
 $model = if ($manufacturer -match 'Lenovo' -and $csp.Version) { "$($csp.Version)".Trim() } else { "$($cs.Model)".Trim() }
 $ramBytes = (Get-CimInstance -ClassName Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum
@@ -121,7 +168,7 @@ if ($bios.ReleaseDate) {
 $displayVersion = Try-Get { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').DisplayVersion } "$($os.Version)"
 
 $result.device = [ordered]@{
-    hostname = $env:COMPUTERNAME; manufacturer = $manufacturer; model = $model
+    id = $deviceId; hostname = $env:COMPUTERNAME; manufacturer = $manufacturer; model = $model
     modelIdentifier = "$($csp.Name)".Trim(); serialNumber = "$($bios.SerialNumber)".Trim()
 }
 $result.os = [ordered]@{ name = "$($os.Caption)".Trim(); version = $displayVersion; build = "$($os.BuildNumber)" }
@@ -129,7 +176,9 @@ $result.hardware = [ordered]@{
     cpu = "$($cpu.Name)".Trim(); cpuCores = [int]$cpu.NumberOfCores; ramGB = $ramGB
     firmwareDate = $firmwareDate; firmwareAgeYears = $firmwareAge
 }
-$currentUser = if ($cs.UserName) { "$($cs.UserName)" } else { "$env:USERDOMAIN\$env:USERNAME" }
+$currentUser = if ($cs.UserName) { "$($cs.UserName)" }
+    elseif ($userSid) { Try-Get { (New-Object System.Security.Principal.SecurityIdentifier($userSid)).Translate([System.Security.Principal.NTAccount]).Value } $userSid }
+    else { $null }
 $result.user = [ordered]@{ current = $currentUser }
 
 if ($ramGB -lt $cfg.low_ram_gb) { $flags.Add('LOW_RAM') }
@@ -281,8 +330,11 @@ if (On 'screenlock') {
     if ($inactivity -gt 0) { $timeouts += $inactivity; $sources += 'Inactivity limit policy' }
 
     # 2. Password-protected screen saver (user setting or policy)
-    $ss = Try-Get { Get-ItemProperty 'HKCU:\Control Panel\Desktop' }
-    $ssPol = Try-Get { Get-ItemProperty 'HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop' }
+    $ss = $null; $ssPol = $null
+    if ($userHive) {
+        $ss = Try-Get { Get-ItemProperty "$userHive\Control Panel\Desktop" }
+        $ssPol = Try-Get { Get-ItemProperty "$userHive\Software\Policies\Microsoft\Windows\Control Panel\Desktop" }
+    }
     $ssActive = if ($ssPol -and $ssPol.ScreenSaveActive) { "$($ssPol.ScreenSaveActive)" } elseif ($ss) { "$($ss.ScreenSaveActive)" } else { '' }
     $ssSecure = if ($ssPol -and $ssPol.ScreenSaverIsSecure) { "$($ssPol.ScreenSaverIsSecure)" } elseif ($ss) { "$($ss.ScreenSaverIsSecure)" } else { '' }
     $ssTimeout = if ($ssPol -and $ssPol.ScreenSaveTimeOut) { [int]$ssPol.ScreenSaveTimeOut } elseif ($ss -and $ss.ScreenSaveTimeOut) { [int]$ss.ScreenSaveTimeOut } else { 0 }
@@ -303,6 +355,10 @@ if (On 'screenlock') {
     if ($timeouts.Count -gt 0) {
         $lock.timeoutMinutes = [int][math]::Round((($timeouts | Measure-Object -Minimum).Minimum) / 60, 0)
         $lock.source = $sources -join '; '
+    } elseif (-not $ss) {
+        # Nobody is signed in, so their screen saver can't be read. Unknown isn't the same as off.
+        $lock.enabled = $null
+        $lock.source = 'Unknown (nobody signed in when this ran)'
     } else {
         $lock.source = 'None found'
     }
@@ -311,8 +367,8 @@ if (On 'screenlock') {
     $autoLogon = Try-Get { "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name AutoAdminLogon).AutoAdminLogon)" } '0'
     $security.autoLogin = [ordered]@{ enabled = ($autoLogon -eq '1') }
 
-    if (-not $lock.enabled) { $flags.Add('NO_SCREEN_LOCK') }
-    elseif ($lock.timeoutMinutes -gt $cfg.max_lock_minutes) { $flags.Add('SCREEN_LOCK_SLOW') }
+    if ($lock.enabled -eq $false) { $flags.Add('NO_SCREEN_LOCK') }
+    elseif ($lock.enabled -and $lock.timeoutMinutes -gt $cfg.max_lock_minutes) { $flags.Add('SCREEN_LOCK_SLOW') }
     if ($security.autoLogin.enabled) { $flags.Add('AUTO_LOGIN') }
 }
 
@@ -358,13 +414,14 @@ if (On 'admins') {
     }
 }
 
-# --- Top apps (UserAssist launch counts for the current user) ---------------
+# --- Top apps (UserAssist launch counts for the signed-in user) ---------------
 if (On 'apps') {
     $checksRun.Add('apps')
     $apps = @()
-    $method = "Windows UserAssist (user $env:USERNAME)"
+    $method = "Windows UserAssist (user $("$currentUser".Split('\')[-1]))"
     try {
-        $key = Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count'
+        if (-not $userHive) { throw 'Nobody signed in' }
+        $key = Get-Item "$userHive\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count"
         $knownFolders = @{
             '{6D809377-6AF0-444B-8957-A3773F02200E}' = $env:ProgramW6432
             '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = ${env:ProgramFiles(x86)}
@@ -408,7 +465,7 @@ if (On 'apps') {
         })
         if ($apps.Count -eq 0) { $method = 'Unavailable (app launch tracking may be turned off in Windows privacy settings)' }
     } catch {
-        $method = 'Unavailable'
+        $method = if ($userHive) { 'Unavailable' } else { 'Unavailable (nobody signed in when this ran)' }
     }
     $result.topApps = [ordered]@{ method = $method; apps = $apps }
 }
@@ -417,11 +474,17 @@ if (On 'apps') {
 $result.checksRun = @($checksRun)
 $result.flags = @($flags)
 
-if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
 $safeName = ($env:COMPUTERNAME -replace '[^A-Za-z0-9._-]', '_')
-$outFile = Join-Path -Path $OutputDir -ChildPath "$safeName.json"
+$outFile = Join-Path -Path $OutputDir -ChildPath $(if ($deviceId) { "$safeName-$deviceId.json" } else { "$safeName.json" })
 $json = $result | ConvertTo-Json -Depth 6
-[IO.File]::WriteAllText($outFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+try {
+    if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
+    [IO.File]::WriteAllText($outFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+} catch {
+    [Console]::Error.WriteLine("Couldn't save to ${outFile}: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("If this runs as a scheduled task, the computer may not have access to the share. See 'Running it on a schedule' in the README.")
+    exit 1
+}
 
 # --- Console summary --------------------------------------------------------
 if (-not $Quiet) {

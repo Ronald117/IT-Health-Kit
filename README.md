@@ -38,7 +38,7 @@ Each flag comes with a plain-English explanation and a recommended fix. See [doc
                         └──── checks.conf ◄──── saved here   • Monthly report
 ```
 
-1. **Collectors** run natively on each OS using only built-in tools (PowerShell on Windows, bash on Mac and Linux). Each writes `<hostname>.json` to the shared folder. Because every machine writes only its own file, 50 computers can report at once without collisions.
+1. **Collectors** run natively on each OS using only built-in tools (PowerShell on Windows, bash on Mac and Linux). Each writes `<hostname>-<id>.json` to the shared folder, so two computers with the same name stay separate. Because every machine writes only its own file, 50 computers can report at once without collisions.
 2. **The server** runs on one computer, reads the folder, and serves the dashboard. Nothing leaves your network.
 3. **Settings** you change in the dashboard are saved as `checks.conf` in the shared folder. Every collector reads it on its next run, so you can turn a check off for the whole office from one place.
 
@@ -101,11 +101,17 @@ Example: a quick security-only sweep that skips the slow update check:
 
 ## Running it on a schedule
 
-**Windows (Task Scheduler):**
+**Windows:** in PowerShell as Administrator, from the kit's folder:
 ```powershell
-schtasks /Create /TN "IT Health Check" /SC DAILY /ST 12:00 /RU SYSTEM /TR "powershell -ExecutionPolicy Bypass -File C:\IT\Invoke-HealthCheck.ps1 -OutputDir \\fileserver\IT\health-data -Quiet"
+powershell -ExecutionPolicy Bypass -File .\collectors\windows\Install-ScheduledCheck.ps1 -OutputDir \\fileserver\IT\health-data -UseShareAccount
 ```
-Running as SYSTEM gives full BitLocker and update data. The top-apps check reads the signed-in user's history, so schedule it as that user if you want app usage.
+This copies the collector to `C:\Program Files\ITHealthKit`, schedules it daily at noon, runs it once, and tells you whether it could save. It runs as SYSTEM for full BitLocker and update data, and reads screen lock and top apps from whoever is signed in.
+
+- **No domain:** keep `-UseShareAccount`. It asks for an account that can write to the share. Use a dedicated one with access to only that folder, because a local administrator on the PC could recover its password.
+- **Domain:** you can leave `-UseShareAccount` off if "Domain Computers" can write to the share.
+- **Remove it:** run the script with `-Uninstall`.
+
+If you schedule it yourself, don't put the script somewhere ordinary users can edit it, such as `C:\IT`. Anyone who can change a script that SYSTEM runs controls the PC.
 
 **Mac and Linux (cron):** run `crontab -e` as the desktop user and add:
 ```
@@ -142,8 +148,8 @@ Each computer starts at 100 and loses 20 points per high-priority issue, 8 per m
 |---|---|---|---|
 | Encryption | `Get-BitLockerVolume` (Explorer property fallback without admin) | `fdesetup status` | `lsblk` crypt layer under `/` |
 | Firewall | `Get-NetFirewallProfile` | `socketfilterfw --getglobalstate` | firewalld, ufw, nftables |
-| Antivirus | `root/SecurityCenter2`, `Get-MpComputerStatus` | XProtect version and age, Gatekeeper, known EDR apps | ClamAV, Falcon, SentinelOne, Defender for Endpoint |
-| Updates | Windows Update API, `Get-HotFix` | `softwareupdate -l`, install history | apt, dnf, pacman, zypper |
+| Antivirus | `root/SecurityCenter2`, `Get-MpComputerStatus` | XProtect version and age (the active copy on macOS 15+), Gatekeeper, known EDR apps | ClamAV, Falcon, SentinelOne, Defender for Endpoint |
+| Updates | Windows Update API, `Get-HotFix` | `softwareupdate -l`, macOS entries in the install history | apt, dnf, pacman, zypper |
 | Admins | `Get-LocalGroupMember` (ADSI fallback) | `dscl` admin group | sudo / wheel / admin groups |
 | Screen lock | Inactivity policy, secure screen saver, sleep + sign-in on wake | `sysadminctl -screenLock`, display sleep, screen saver | GNOME `gsettings`, KDE `kscreenlockerrc` |
 | Auto-login | Winlogon `AutoAdminLogon` | `loginwindow autoLoginUser` | GDM, LightDM, SDDM configs |
@@ -164,7 +170,12 @@ The `tests/` folder runs the Windows and Mac collectors on any machine by faking
 pwsh tests/mock-windows.ps1 -Scenario problems -OutputDir /tmp/out
 tests/mock-mac.sh problems /tmp/out
 python3 server/server.py --data /tmp/out
+python3 -m unittest discover tests
 ```
+
+## Upgrading from 1.0
+
+Replace the collectors on every computer and restart the server. Files are now named `<hostname>-<id>.json`. The dashboard hides a computer's old file once it reports with the new version, and you can delete old `<hostname>.json` files whenever you like.
 
 ## Roadmap
 

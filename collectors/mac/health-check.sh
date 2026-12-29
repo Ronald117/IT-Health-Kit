@@ -2,7 +2,7 @@
 #
 # IT Health Kit collector for macOS.
 # Checks hardware, storage, security, updates, admin accounts, screen lock, and
-# most-used apps, then writes <hostname>.json to the output folder.
+# most-used apps, then writes <hostname>-<id>.json to the output folder.
 #
 # Uses only built-in macOS tools. No sudo needed. Intel and Apple Silicon.
 # Written for the bash 3.2 that ships with macOS.
@@ -18,7 +18,7 @@
 #   ./health-check.sh --only firewall,encryption,updates
 
 set -u
-VERSION="1.0.0"
+VERSION="1.1.0"
 MODULES="storage battery uptime network encryption firewall antivirus updates admins screenlock apps"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -114,6 +114,10 @@ HOSTNAME_VAL=$(scutil --get ComputerName 2>/dev/null || hostname -s)
 MODEL=$(field "$HW" "Model Name")
 MODEL_ID=$(field "$HW" "Model Identifier")
 SERIAL=$(field "$HW" "Serial Number (system)")
+# Short ID that stays the same between runs, so two Macs with the same name get separate files
+DEVICE_ID=""
+ID_SOURCE=$(field "$HW" "Hardware UUID"); [ -z "$ID_SOURCE" ] && ID_SOURCE="$SERIAL"
+[ -n "$ID_SOURCE" ] && DEVICE_ID=$(printf '%s' "$ID_SOURCE" | shasum -a 256 | cut -c1-8)
 CPU=$(field "$HW" "Chip"); [ -z "$CPU" ] && CPU=$(field "$HW" "Processor Name")
 CORES=$(field "$HW" "Total Number of Cores" | awk '{print $1}')
 RAM_GB=$(field "$HW" "Memory" | awk '{ if ($2 == "TB") print $1*1024; else print $1 }')
@@ -127,7 +131,7 @@ CURRENT_USER=$(stat -f%Su /dev/console 2>/dev/null)
 [ -n "$OS_MAJOR" ] && [ "$OS_MAJOR" -lt "$CFG_min_macos" ] && add_flag OS_UNSUPPORTED
 # OLD_HARDWARE isn't set on Macs: macOS doesn't expose a manufacture or firmware date.
 
-section device "{ \"hostname\": $(js "$HOSTNAME_VAL"), \"manufacturer\": \"Apple\", \"model\": $(js "$MODEL"), \"modelIdentifier\": $(js "$MODEL_ID"), \"serialNumber\": $(js "$SERIAL") }"
+section device "{ \"id\": $(js "$DEVICE_ID"), \"hostname\": $(js "$HOSTNAME_VAL"), \"manufacturer\": \"Apple\", \"model\": $(js "$MODEL"), \"modelIdentifier\": $(js "$MODEL_ID"), \"serialNumber\": $(js "$SERIAL") }"
 section os "{ \"name\": $(js "$OS_NAME"), \"version\": $(js "$OS_VERSION"), \"build\": $(js "$OS_BUILD") }"
 section hardware "{ \"cpu\": $(js "$CPU"), \"cpuCores\": $(jn "$CORES"), \"ramGB\": $(jn "$RAM_GB"), \"firmwareDate\": null, \"firmwareAgeYears\": null }"
 section user "{ \"current\": $(js "$CURRENT_USER") }"
@@ -220,8 +224,14 @@ fi
 if on antivirus; then
   ran antivirus
   PRODUCTS=""
-  XP_PLIST="/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist"
+  # macOS 15+ uses the copy in /var/protected; the older location can lag behind it.
+  # Earlier versions only have the /Library/Apple copy.
+  XP_PLIST="${IHK_XPROTECT_NEW:-/var/protected/xprotect/XProtect.bundle}/Contents/Info.plist"
   XP_VER=$(defaults read "$XP_PLIST" CFBundleShortVersionString 2>/dev/null)
+  if [ -z "$XP_VER" ]; then
+    XP_PLIST="/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist"
+    XP_VER=$(defaults read "$XP_PLIST" CFBundleShortVersionString 2>/dev/null)
+  fi
   XP_AGE=""
   if [ -n "$XP_VER" ]; then
     PRODUCTS="$(js "XProtect $XP_VER (built-in)")"
@@ -288,14 +298,26 @@ if on updates; then
     *"Label:"*) PENDING=$(printf '%s\n' "$SU" | grep -c 'Label:') ;;
     *) PENDING="" ;;
   esac
+  # Newest macOS or security update in the install history. The file also lists apps and
+  # background data files, so its modified date says nothing about OS updates.
   HIST="/Library/Receipts/InstallHistory.plist"
-  LAST_TS=$(stat -f %m "$HIST" 2>/dev/null)
+  LAST_ISO=$(plutil -convert xml1 -o - "$HIST" 2>/dev/null | awk '
+    /<key>date<\/key>/        { getline; gsub(/.*<date>|<\/date>.*/, ""); d = $0 }
+    /<key>displayName<\/key>/ { getline; gsub(/.*<string>|<\/string>.*/, ""); n = $0 }
+    /<\/dict>/ {
+      if (n ~ /^(macOS|Security Update|Rapid Security Response|Background Security)/ && n !~ /SDK|Simulator|Platform/ && d > last) last = d
+      d = ""; n = ""
+    }
+    END { print last }')
+  LAST_TS=""
+  [ -n "$LAST_ISO" ] && LAST_TS=$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$LAST_ISO" "+%s" 2>/dev/null)
   if [ -n "$LAST_TS" ]; then
     LAST_DATE=$(date -r "$LAST_TS" "+%Y-%m-%d"); SINCE=$(( (NOW_EPOCH - LAST_TS) / 86400 ))
   else LAST_DATE=""; SINCE=""; fi
   section updates "{ \"pendingCount\": $(jn "$PENDING"), \"lastInstalled\": $(js "$LAST_DATE"), \"daysSinceUpdate\": $(jn "$SINCE") }"
   [ -n "$PENDING" ] && [ "$PENDING" -gt "$CFG_max_pending_updates" ] && add_flag UPDATES_PENDING
-  [ -n "$SINCE" ] && [ "$SINCE" -gt "$CFG_max_days_since_update" ] && add_flag UPDATES_STALE
+  # Apple can go weeks between releases, so an old date is fine when nothing is waiting
+  [ -n "$SINCE" ] && [ "$SINCE" -gt "$CFG_max_days_since_update" ] && [ "$PENDING" != 0 ] && add_flag UPDATES_STALE
 fi
 
 # --- Admin accounts ---------------------------------------------------------
@@ -344,7 +366,7 @@ fi
 # --- Write ------------------------------------------------------------------
 mkdir -p "$OUTPUT_DIR"
 SAFE_NAME=$(printf '%s' "$HOSTNAME_VAL" | sed 's/[^A-Za-z0-9._-]/_/g')
-OUT_FILE="$OUTPUT_DIR/$SAFE_NAME.json"
+OUT_FILE="$OUTPUT_DIR/$SAFE_NAME${DEVICE_ID:+-$DEVICE_ID}.json"
 TMP_OUT="$OUT_FILE.tmp.$$"
 {
   printf '{\n  "schema": 1,\n  "collector": { "name": "it-health-kit", "version": "%s", "platform": "macos" },\n' "$VERSION"
