@@ -30,6 +30,10 @@
     Path to a saved share account, created by Install-ScheduledCheck.ps1 -UseShareAccount.
     Used to connect to OutputDir when the computer itself has no access to the share.
 
+.PARAMETER ErrorLog
+    File to save the reason in when a run fails. Install-ScheduledCheck.ps1 uses it because
+    nobody sees the output of a scheduled task. A run that works leaves no file.
+
 .PARAMETER Quiet
     Don't print the console summary.
 
@@ -47,12 +51,22 @@ param(
     [string[]]$Only,
     [string[]]$Skip,
     [string]$ShareCredential,
+    [string]$ErrorLog,
     [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Stop'
 $CollectorVersion = '1.1.0'
 $Modules = @('storage', 'battery', 'uptime', 'network', 'encryption', 'firewall', 'antivirus', 'updates', 'admins', 'screenlock', 'apps')
+
+# --- Report failures --------------------------------------------------------
+function Save-Failure([string]$Message) {
+    if ($ErrorLog) { try { Set-Content -LiteralPath $ErrorLog -Value $Message -Encoding UTF8 } catch { } }
+}
+# Clear the last run's reason, so the file only ever describes this run
+if ($ErrorLog -and (Test-Path -LiteralPath $ErrorLog)) { Remove-Item -LiteralPath $ErrorLog -Force -ErrorAction SilentlyContinue }
+# Catches any error that nothing else handles, saves it, then lets it stop the script as usual
+trap { Save-Failure "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"; break }
 
 # --- Connect to the share (optional) ----------------------------------------
 if ($ShareCredential) {
@@ -66,7 +80,9 @@ if ($ShareCredential) {
         $cred = New-Object System.Management.Automation.PSCredential($saved.user, $secure)
         New-PSDrive -Name IHKShare -PSProvider FileSystem -Root $shareRoot -Credential $cred | Out-Null
     } catch {
-        [Console]::Error.WriteLine("Couldn't connect to $OutputDir with the saved share account: $($_.Exception.Message)")
+        $reason = "Couldn't connect to $OutputDir with the saved share account: $($_.Exception.Message)"
+        [Console]::Error.WriteLine($reason)
+        Save-Failure $reason
         exit 1
     }
 }
@@ -481,7 +497,9 @@ try {
     if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
     [IO.File]::WriteAllText($outFile, $json, (New-Object System.Text.UTF8Encoding($false)))
 } catch {
-    [Console]::Error.WriteLine("Couldn't save to ${outFile}: $($_.Exception.Message)")
+    $reason = "Couldn't save to ${outFile}: $($_.Exception.Message)"
+    [Console]::Error.WriteLine($reason)
+    Save-Failure $reason
     [Console]::Error.WriteLine("If this runs as a scheduled task, the computer may not have access to the share. See 'Running it on a schedule' in the README.")
     exit 1
 }

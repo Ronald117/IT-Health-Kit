@@ -42,10 +42,24 @@ $taskName = 'IT Health Check'
 $installDir = Join-Path -Path $env:ProgramFiles -ChildPath 'ITHealthKit'
 $collector = Join-Path -Path $installDir -ChildPath 'Invoke-HealthCheck.ps1'
 $credFile = Join-Path -Path $installDir -ChildPath 'share-account.json'
+$errorLog = Join-Path -Path $installDir -ChildPath 'last-error.txt'
 
 if ($Uninstall) {
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    foreach ($f in $credFile, $collector) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+    $problems = @()
+    try {
+        # Filtering the full list means "not found" isn't an error, so any error here is a real one
+        Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $taskName -and $_.TaskPath -eq '\' } |
+            Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
+    } catch { $problems += "scheduled task '$taskName': $($_.Exception.Message)" }
+    foreach ($f in $credFile, $collector, $errorLog) {
+        try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+        catch { $problems += "${f}: $($_.Exception.Message)" }
+    }
+    if ($problems) {
+        Write-Warning "The uninstall didn't finish. Couldn't remove:"
+        $problems | ForEach-Object { Write-Warning "  $_" }
+        exit 1
+    }
     Write-Host 'Removed the scheduled check from this PC.'
     return
 }
@@ -64,7 +78,7 @@ New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath 'Invoke-HealthCheck.ps1') -Destination $collector -Force
 Unblock-File -LiteralPath $collector
 
-$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$collector`" -OutputDir `"$OutputDir`" -Quiet"
+$arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$collector`" -OutputDir `"$OutputDir`" -ErrorLog `"$errorLog`" -Quiet"
 if ($UseShareAccount) {
     $server = $OutputDir.Split('\')[2]
     $cred = Get-Credential -Message "Account that can write to $OutputDir (for an account on that computer: $server\name)"
@@ -92,6 +106,7 @@ $task = @{
 }
 Register-ScheduledTask @task -Force | Out-Null
 
+if (Test-Path -LiteralPath $errorLog) { Remove-Item -LiteralPath $errorLog -Force }
 Write-Host 'Scheduled. Running it once now to check that it can save its results (this can take a minute or two)...'
 Start-ScheduledTask -TaskName $taskName
 $deadline = (Get-Date).AddMinutes(10)
@@ -107,7 +122,9 @@ if ($busy) {
     Write-Host "It works. This PC will report to $OutputDir every day at $Time." -ForegroundColor Green
 } else {
     Write-Warning "The task is scheduled, but the test run failed (code $code), so this PC isn't reporting yet."
-    if ($isShare -and -not $UseShareAccount) { Write-Warning 'The computer probably has no access to the share. Run this again with -UseShareAccount, or give "Domain Computers" write access.' }
-    elseif ($UseShareAccount) { Write-Warning 'Check the account name, password, and its write access to the folder, then run this again.' }
+    if (Test-Path -LiteralPath $errorLog) { Write-Warning "Reason: $("$(Get-Content -LiteralPath $errorLog -Raw)".Trim())" }
+    else { Write-Warning "The check didn't save a reason. To see the error, run this: powershell -ExecutionPolicy Bypass -File `"$collector`" -OutputDir `"$OutputDir`"" }
+    if ($isShare -and -not $UseShareAccount) { Write-Warning 'If the reason is about access or signing in, run this again with -UseShareAccount, or give "Domain Computers" write access.' }
+    elseif ($UseShareAccount) { Write-Warning 'If the reason is about access or signing in, check the account name, password, and its write access to the folder.' }
     exit 1
 }
