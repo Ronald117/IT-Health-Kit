@@ -105,7 +105,7 @@ Example: a quick security-only sweep that skips the slow update check:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\collectors\windows\Install-ScheduledCheck.ps1 -OutputDir \\fileserver\IT\health-data -UseShareAccount
 ```
-This copies the collector to `C:\Program Files\ITHealthKit`, schedules it daily at noon, runs it once, and tells you whether it could save. It runs as SYSTEM for full BitLocker and update data, and reads screen lock and top apps from whoever is signed in.
+This copies the collector to `C:\Program Files\ITHealthKit`, schedules it daily at noon, runs it once, and tells you whether it could save, or why it couldn't. If a later run fails, the reason is in `last-error.txt` in that folder. It runs as SYSTEM for full BitLocker and update data, and reads screen lock and top apps from whoever is signed in.
 
 - **No domain:** keep `-UseShareAccount`. It asks for an account that can write to the share. Use a dedicated one with access to only that folder, because a local administrator on the PC could recover its password.
 - **Domain:** you can leave `-UseShareAccount` off if "Domain Computers" can write to the share.
